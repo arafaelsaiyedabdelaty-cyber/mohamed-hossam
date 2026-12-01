@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>عليم | بوابة المعلم</title>
+  <link rel="stylesheet" href="common.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script src="common.js"></script>
+  <script>
+    const appEl = document.getElementById('app');
+    let S = { c: [], s: [], e: [], r: [] };
+    let qs = [];
+    let activeClass = { students: 'all', exams: 'all', reports: 'all', codes: 'all', grading: 'all' };
+    let activeExamFilter = 'all';
+
+    window.addEventListener('error', (ev) => {
+      appEl.innerHTML = `
+        <div class="auth-screen">
+          <div class="auth-box">
+            <h2>حدث خطأ في تشغيل الصفحة</h2>
+            <p class="muted" style="margin:10px 0">${esc(ev.message || 'خطأ غير متوقع')}</p>
+            <button class="btn" onclick="location.reload()">إعادة تحميل الصفحة</button>
+          </div>
+        </div>`;
+    });
+
+    const safeGet = async (path) => {
+      try {
+        return await G(path);
+      } catch (e) {
+        return null;
+      }
+    };
+
+    const load = async () => {
+      const [c, s, e, r] = await Promise.all([
+        safeGet('/classes'),
+        safeGet('/students'),
+        safeGet('/exams'),
+        safeGet('/results')
+      ]);
+      S = { c: arr(c), s: arr(s), e: arr(e), r: arr(r) };
+    };
+
+    const cn = id => (S.c.find(x => x.id === id) || {}).name || 'غير محدد';
+
+    const gen = () => {
+      let code;
+      do {
+        code = String(Math.floor(100000 + Math.random() * 900000));
+      } while (S.s.some(st => st.code === code));
+      return code;
+    };
+
+    const shell = (title, body, extraAction = '') => {
+      appEl.innerHTML = `
+        <header>
+          <button class="icon-btn" onclick="home()">${ICONS.arrowRight} الرئيسية</button>
+          <h1>${title}</h1>
+          ${extraAction}
+        </header>
+        <div class="wrap">${body}</div>`;
+    };
+
+    function classTabs(section, renderFnName) {
+      if (!S.c.length) return '';
+      const cur = activeClass[section] || 'all';
+      return `
+        <div class="tabs">
+          <button class="${cur === 'all' ? 'on' : ''}" onclick="setClass('${section}', 'all', ${renderFnName})">جميع الصفوف</button>
+          ${S.c.map(c => `
+            <button class="${cur === c.id ? 'on' : ''}" onclick="setClass('${section}', '${c.id}', ${renderFnName})">
+              ${esc(c.name)}
+            </button>`).join('')}
+        </div>`;
+    }
+
+    function setClass(section, cid, fn) {
+      activeClass[section] = cid;
+      if (section === 'grading') activeExamFilter = 'all';
+      fn();
+    }
+
+    (async () => {
+      try {
+        const allowed = typeof guard === 'function' ? await guard('teacher') : true;
+        if (allowed) login();
+      } catch (e) {
+        login();
+      }
+    })();
+
+    function login() {
+      appEl.innerHTML = `
+        <div class="auth-screen">
+          <div class="auth-box">
+            <div class="auth-icon">${ICONS.layers}</div>
+            <h2>بوابة المعلم</h2>
+            <p class="muted" style="margin-bottom:16px">إدارة الصفوف، الاختبارات، والتصحيح الأكاديمي</p>
+            <label class="field-label">كلمة المرور</label>
+            <input id="pw" type="password" placeholder="أدخل كلمة المرور (الافتراضية: 123456789)" onkeydown="if(event.key==='Enter')doLogin()">
+            <button class="btn" onclick="doLogin()">تسجيل الدخول</button>
+          </div>
+        </div>`;
+    }
+
+    async function doLogin() {
+      const inputVal = ($('#pw').value || '').trim();
+      const savedPass = await safeGet('/settings/pass');
+      const expectedPass = String(savedPass ?? '123456789').trim();
+      if (inputVal === expectedPass) {
+        await home();
+      } else {
+        toast('كلمة المرور غير صحيحة');
+      }
+    }
+
+    async function home() {
+      await load();
+      const pendingCount = S.r.filter(r => r.status === 'pending').length;
+
+      const modules = [
+        { fn: 'classes', icon: ICONS.layers, title: 'الصفوف الدراسية', desc: 'إضافة وتعديل الفصول الدراسية', badge: 0 },
+        { fn: 'students', icon: ICONS.users, title: 'إدارة الطلاب', desc: 'تسجيل الطلاب وتوزيعهم على الصفوف', badge: 0 },
+        { fn: 'exams', icon: ICONS.fileText, title: 'بنك الاختبارات', desc: 'إنشاء الاختبارات وتفعيلها وجدولتها', badge: 0 },
+        { fn: 'grading', icon: ICONS.edit, title: 'تصحيح المقالي', desc: 'مراجعة الإجابات المقالية واعتماد الدرجات', badge: pendingCount },
+        { fn: 'reports', icon: ICONS.barChart, title: 'التقارير والنتائج', desc: 'تحليل الدرجات وتصدير كشوف Excel', badge: 0 },
+        { fn: 'codes', icon: ICONS.key, title: 'أكواد الدخول', desc: 'نسخ وإرسال بيانات الدخول للطلاب', badge: 0 },
+        { fn: 'settings', icon: ICONS.settings, title: 'إعدادات الحساب', desc: 'تغيير كلمة مرور لوحة المعلم', badge: 0 }
+      ];
+
+      appEl.innerHTML = `
+        <header>
+          <div class="brand">${ICONS.layers} <span>منصة عليم | لوحة المعلم</span></div>
+          <button class="icon-btn" onclick="login()">${ICONS.logout} خروج</button>
+        </header>
+        <div class="wrap">
+          <div class="grid-4" style="margin-bottom:20px">
+            <div class="kpi"><div class="kpi-label">الطلاب المسجلون</div><div class="kpi-val">${S.s.length}</div></div>
+            <div class="kpi"><div class="kpi-label">الاختبارات</div><div class="kpi-val">${S.e.length}</div></div>
+            <div class="kpi"><div class="kpi-label">الصفوف</div><div class="kpi-val">${S.c.length}</div></div>
+            <div class="kpi"><div class="kpi-label">المتوسط العام</div><div class="kpi-val" style="color:var(--accent)">${avg(S.r)}%</div></div>
+          </div>
+
+          <div class="grid-3">
+            ${modules.map(m => `
+              <div class="nav-tile" onclick="${m.fn}()">
+                ${m.badge ? `<span class="notif-pill">${m.badge} بانتظار التصحيح</span>` : ''}
+                <div class="tile-icon">${m.icon}</div>
+                <div>
+                  <div class="tile-title">${m.title}</div>
+                  <div class="tile-desc">${m.desc}</div>
+                </div>
+              </div>`).join('')}
+          </div>
+        </div>`;
+    }
+
+    function classes() {
+      shell('الصفوف الدراسية', `
+        <div class="card">
+          <div class="card-header"><span class="card-title">إضافة صف دراسي جديد</span></div>
+          <div class="row">
+            <input id="n" placeholder="مثال: الصف الثالث الثانوي - علمي" style="margin:0;flex:1">
+            <button class="btn btn-sm" onclick="addC()">إضافة الصف</button>
+          </div>
+        </div>
+        ${S.c.map(c => `
+          <div class="card row">
+            <div>
+              <div class="card-title">${esc(c.name)}</div>
+              <div class="muted">${S.s.filter(s => s.classId === c.id).length} طالب · ${S.e.filter(e => e.classId === c.id).length} اختبار</div>
+            </div>
+            <div class="row">
+              <button class="btn-outline btn-sm" onclick="renameClass('${c.id}', '${esc(c.name)}')">تعديل الاسم</button>
+              <button class="icon-btn del" onclick="del('classes','${c.id}','classes')" title="حذف">${ICONS.trash}</button>
+            </div>
+          </div>`).join('') || '<div class="card"><p class="muted">لم يتم إضافة أي صفوف بعد.</p></div>'}`);
+    }
+
+    async function addC() {
+      const n = $('#n').value.trim();
+      if (!n) return toast('اكتب اسم الصف');
+      await A('/classes', { name: n });
+      await load();
+      toast('تم إضافة الصف');
+      classes();
+    }
+
+    async function renameClass(id, oldName) {
+      const n = prompt('الاسم الجديد للصف:', oldName);
+      if (!n || !n.trim()) return;
+      await U(`/classes/${id}`, { name: n.trim() });
+      await load();
+      toast('تم تعديل اسم الصف');
+      classes();
+    }
+
+    async function del(k, id, b) {
+      if (!confirm('تأكيد الحذف النهائي؟')) return;
+      await D(`/${k}/${id}`);
+      await load();
+      toast('تم الحذف');
+      window[b]();
+    }
+
+    function students() {
+      if (!S.c.length) { toast('أنشئ صفًا دراسيًا أولًا'); return classes(); }
+      const cid = activeClass.students;
+      const filtered = cid === 'all' ? S.s : S.s.filter(s => s.classId === cid);
+
+      shell('إدارة الطلاب', `
+        <div class="card">
+          <div class="card-header"><span class="card-title">تسجيل طالب جديد</span></div>
+          <div class="grid-2">
+            <div>
+              <label class="field-label">اسم الطالب بالكامل</label>
+              <input id="n" placeholder="الاسم الثلاثي">
+            </div>
+            <div>
+              <label class="field-label">الصف الدراسي</label>
+              <select id="c">${S.c.map(c => `<option value="${c.id}" ${cid === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+            </div>
+            <div>
+              <label class="field-label">هاتف الطالب (اختياري)</label>
+              <input id="ph" type="tel" placeholder="01xxxxxxxxx">
+            </div>
+            <div>
+              <label class="field-label">هاتف ولي الأمر (مطلوب)</label>
+              <input id="pa" type="tel" placeholder="01xxxxxxxxx">
+            </div>
+          </div>
+          <button class="btn" onclick="addS()">تسجيل الطالب وتوليد الكود</button>
+        </div>
+
+        ${classTabs('students', 'students')}
+
+        ${filtered.length ? `
+          <div class="card" style="padding:0;overflow:hidden">
+            <div class="tbl-wrap" style="border:0">
+              <table class="tbl">
+                <thead>
+                  <tr>
+                    <th>اسم الطالب</th>
+                    <th>الصف</th>
+                    <th>الكود</th>
+                    <th>هاتف ولي الأمر</th>
+                    <th>إجراءات</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filtered.map(s => `
+                    <tr>
+                      <td><b>${esc(s.name)}</b></td>
+                      <td>
+                        <select style="padding:5px 8px;margin:0;font-size:13px;width:auto" onchange="moveStudent('${s.id}', this.value)">
+                          ${S.c.map(c => `<option value="${c.id}" ${s.classId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+                        </select>
+                      </td>
+                      <td><span class="tag">${s.code}</span></td>
+                      <td class="muted">${esc(s.parent)}</td>
+                      <td>
+                        <button class="icon-btn del" onclick="del('students','${s.id}','students')" title="حذف">${ICONS.trash}</button>
+                      </td>
+                    </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>` : '<div class="card"><p class="muted">لا يوجد طلاب مسجلون في هذا الصف.</p></div>'}`);
+    }
+
+    async function addS() {
+      const n = $('#n').value.trim(), pa = dg($('#pa').value);
+      if (!n || !pa) return toast('أكمل اسم الطالب ورقم ولي الأمر');
+      const code = gen();
+      await A('/students', { name: n, phone: dg($('#ph').value), parent: pa, classId: $('#c').value, code });
+      await load();
+      toast('تم التسجيل — كود الطالب: ' + code);
+      students();
+    }
+
+    async function moveStudent(sid, newClassId) {
+      await U(`/students/${sid}`, { classId: newClassId });
+      await load();
+      toast('تم نقل الطالب للصف الجديد');
+      students();
+    }
+
+    function exams() {
+      const cid = activeClass.exams;
+      const filtered = cid === 'all' ? S.e : S.e.filter(e => e.classId === cid);
+
+      shell('الاختبارات', `
+        <div class="row" style="margin-bottom:10px">
+          <div style="flex:1">${classTabs('exams', 'exams')}</div>
+          <button class="btn btn-sm" onclick="builder()">+ إنشاء اختبار جديد</button>
+        </div>
+        ${filtered.map(e => {
+          const sub = S.r.filter(r => r.examId === e.id);
+          const pend = sub.filter(r => r.status === 'pending').length;
+          const isActive = e.active !== false;
+          return `
+            <div class="card">
+              <div class="row">
+                <div>
+                  <div class="row" style="justify-content:flex-start">
+                    <span class="card-title">${esc(e.title)}</span>
+                    <span class="tag">${esc(cn(e.classId))}</span>
+                    <span class="tag ${isActive ? 'tag-ok' : 'tag-neutral'}">${isActive ? 'منشور للطلاب' : 'مخفي'}</span>
+                  </div>
+                  <div class="muted" style="margin-top:6px">
+                    المدة: ${e.minutes} دقيقة · ${(e.qs || []).length} سؤال · ${sub.length} تسليم
+                    ${pend ? ` · <span class="warn">(${pend} بانتظار التصحيح)</span>` : ` · متوسط الدرجات ${avg(sub)}%`}
+                  </div>
+                </div>
+                <div class="row">
+                  <button class="btn-outline btn-sm" onclick="toggleExam('${e.id}', ${!isActive})">${isActive ? 'إخفاء' : 'نشر'}</button>
+                  <button class="icon-btn del" onclick="del('exams','${e.id}','exams')" title="حذف">${ICONS.trash}</button>
+                </div>
+              </div>
+            </div>`;
+        }).join('') || '<div class="card"><p class="muted">لا توجد اختبارات مضافة لهذا الصف.</p></div>'}`);
+    }
+
+    async function toggleExam(id, state) {
+      await U(`/exams/${id}`, { active: state });
+      await load();
+      toast(state ? 'تم نشر الاختبار للطلاب' : 'تم إخفاء الاختبار');
+      exams();
+    }
+
+    function builder() {
+      if (!S.c.length) { toast('أنشئ صفًا دراسيًا أولًا'); return classes(); }
+      qs = [];
+      const cid = activeClass.exams;
+      shell('إنشاء اختبار جديد', `
+        <div class="card">
+          <div class="card-header"><span class="card-title">إعدادات الاختبار الأساسية</span></div>
+          <label class="field-label">عنوان الاختبار</label>
+          <input id="t" placeholder="مثال: اختبار الوحدة الأولى - فيزياء">
+          <div class="grid-2">
+            <div>
+              <label class="field-label">الصف المستهدف</label>
+              <select id="c">${S.c.map(c => `<option value="${c.id}" ${cid === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+            </div>
+            <div>
+              <label class="field-label">المدة الزمنية (بالدقائق)</label>
+              <input id="m" type="number" min="1" value="30">
+            </div>
+          </div>
+          <label class="opt" style="margin-top:8px">
+            <input type="checkbox" id="shuf" checked>
+            <span>ترتيب الأسئلة والاختيارات عشوائيًا لكل طالب (لمنع الغش)</span>
+          </label>
+        </div>
+
+        <div id="q"></div>
+
+        <div class="card">
+          <div class="card-title" style="margin-bottom:10px">إضافة سؤال جديد</div>
+          <div class="grid-4">
+            <button class="btn-outline" onclick="addQ('mcq')">+ اختيار من متعدد</button>
+            <button class="btn-outline" onclick="addQ('tf')">+ صح أو خطأ</button>
+            <button class="btn-outline" onclick="addQ('fill')">+ أكمل (آلي)</button>
+            <button class="btn-outline" onclick="addQ('essay')">+ مقالي (يدوي)</button>
+          </div>
+        </div>
+
+        <button class="btn" onclick="pub()">اعتماد ونشر الاختبار للصف</button>`);
+    }
+
+    function addQ(t) {
+      qs.push({
+        type: t,
+        q: '',
+        img: '',
+        opts: ['', '', '', ''],
+        a: t === 'tf' ? 'صح' : t === 'mcq' ? 0 : '',
+        pts: t === 'essay' ? 3 : 1
+      });
+      rQ();
+    }
+
+    function rQ() {
+      const labels = {
+        mcq: 'اختيار من متعدد (تصحيح آلي)',
+        tf: 'صح / خطأ (تصحيح آلي)',
+        fill: 'أكمل بكلمة/قيمة (تصحيح آلي ذكي)',
+        essay: 'سؤال مقالي (يصححه المعلم)'
+      };
+      $('#q').innerHTML = qs.map((x, i) => `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <b>السؤال ${i + 1}</b>
+              <span class="tag" style="margin-right:8px">${labels[x.type]}</span>
+            </div>
+            <button class="icon-btn del" onclick="qs.splice(${i},1);rQ()">${ICONS.trash} حذف</button>
+          </div>
+
+          <label class="field-label">نص السؤال</label>
+          <textarea rows="2" placeholder="اكتب نص السؤال بوضوح..." oninput="qs[${i}].q=this.value">${esc(x.q)}</textarea>
+
+          <div class="grid-2">
+            <div>
+              <label class="field-label">رابط صورة مرفقة (اختياري)</label>
+              <input placeholder="https://..." value="${esc(x.img || '')}" oninput="qs[${i}].img=this.value">
+            </div>
+            <div>
+              <label class="field-label">الدرجة المخصصة للسؤال</label>
+              <input type="number" min="0.5" step="0.5" value="${x.pts}" oninput="qs[${i}].pts=parseFloat(this.value)||1">
+            </div>
+          </div>
+
+          ${x.type === 'mcq'
+            ? `<label class="field-label">الخيارات (حدد الدائرة بجانب الإجابة الصحيحة)</label>` +
+              x.opts.map((o, j) => `
+                <div class="row" style="margin-bottom:6px">
+                  <input type="radio" name="r${i}" ${x.a === j ? 'checked' : ''} onchange="qs[${i}].a=${j}">
+                  <input style="margin:0;flex:1" placeholder="الاختيار ${j + 1}" value="${esc(o)}" oninput="qs[${i}].opts[${j}]=this.value">
+                </div>`).join('')
+            : x.type === 'tf'
+              ? `<label class="field-label">الإجابة الصحيحة</label>
+                 <select onchange="qs[${i}].a=this.value">
+                  <option ${x.a === 'صح' ? 'selected' : ''}>صح</option>
+                  <option ${x.a === 'خطأ' ? 'selected' : ''}>خطأ</option>
+                 </select>`
+              : x.type === 'fill'
+                ? `<label class="field-label">الإجابة الصحيحة الدقيقة (يتجاهل النظام الهمزات والمسافات الزائدة)</label>
+                   <input placeholder="اكتب الكلمة أو الرقم الصحيح" value="${esc(x.a)}" oninput="qs[${i}].a=this.value">`
+                : `<label class="field-label">نموذج الإجابة الاسترشادي (يظهر للمعلم فقط أثناء التصحيح)</label>
+                   <textarea rows="2" placeholder="عناصر الإجابة النموذجية..." oninput="qs[${i}].a=this.value">${esc(x.a)}</textarea>`
+          }
+        </div>`).join('');
+    }
+
+    async function pub() {
+      const t = $('#t').value.trim(), m = +$('#m').value;
+      if (!t || !m || !qs.length) return toast('أكمل عنوان الاختبار ومدته وأضف سؤالًا واحدًا على الأقل');
+      const invalid = qs.some(q =>
+        !q.q.trim() ||
+        (q.type === 'mcq' && q.opts.some(o => !o.trim())) ||
+        (q.type === 'fill' && !String(q.a).trim())
+      );
+      if (invalid) return toast('تأكد من ملء نصوص جميع الأسئلة وخياراتها');
+
+      await A('/exams', {
+        title: t,
+        classId: $('#c').value,
+        minutes: m,
+        shuffle: $('#shuf').checked,
+        active: true,
+        qs,
+        ts: Date.now()
+      });
+      await load();
+      toast('تم نشر الاختبار بنجاح');
+      exams();
+    }
+
+    function grading() {
+      const cid = activeClass.grading;
+      let pending = S.r.filter(r => r.status === 'pending').filter(r => {
+        if (cid === 'all') return true;
+        const st = S.s.find(s => s.id === r.sid);
+        return st && st.classId === cid;
+      });
+
+      const classExams = cid === 'all' ? S.e : S.e.filter(e => e.classId === cid);
+      if (activeExamFilter !== 'all') {
+        pending = pending.filter(r => r.examId === activeExamFilter);
+      }
+
+      shell('تصحيح الأسئلة المقالية', `
+        ${classTabs('grading', 'grading')}
+        ${classExams.length ? `
+          <div class="card" style="padding:12px 16px">
+            <div class="row">
+              <span style="font-weight:700;font-size:14px">تصفية حسب الاختبار:</span>
+              <select style="width:auto;min-width:220px;margin:0" onchange="activeExamFilter=this.value;grading()">
+                <option value="all">جميع اختبارات الصف</option>
+                ${classExams.map(e => `<option value="${e.id}" ${activeExamFilter === e.id ? 'selected' : ''}>${esc(e.title)}</option>`).join('')}
+              </select>
+            </div>
+          </div>` : ''}
+
+        ${pending.map(r => {
+          const st = S.s.find(s => s.id === r.sid) || { name: 'طالب غير مسجل', classId: '' };
+          return `
+            <div class="card">
+              <div class="row">
+                <div>
+                  <div class="card-title">${esc(st.name)}</div>
+                  <div class="muted">
+                    ${esc(r.title)} · سُلم في ${new Date(r.ts).toLocaleDateString('ar-EG')}
+                    ${r.violations ? ` · <span class="no">تنبيهات خروج: ${r.violations}</span>` : ''}
+                  </div>
+                </div>
+                <div class="row">
+                  <span class="tag">${esc(cn(st.classId))}</span>
+                  <button class="btn btn-sm" onclick="gradeModal('${r.id}')">تصحيح الورقة</button>
+                </div>
+              </div>
+            </div>`;
+        }).join('') || '<div class="card" style="text-align:center;padding:32px"><p class="muted">جميع الأوراق المقالية مصححة ومعتمدة.</p></div>'}`);
+    }
+
+    function gradeModal(resId) {
+      const r = S.r.find(x => x.id === resId);
+      if (!r) return;
+      const st = S.s.find(s => s.id === r.sid) || { name: 'طالب' };
+      const essays = r.essays || [];
+
+      const m = modal(`
+        <div class="card-header">
+          <div>
+            <div class="card-title">ورقة الطالب: ${esc(st.name)}</div>
+            <div class="muted">${esc(r.title)} · مجموع الأسئلة الموضوعية: <b>${r.autoScore || 0}</b></div>
+          </div>
+          <button class="icon-btn" onclick="this.closest('.modal').remove()">✕</button>
+        </div>
+
+        ${essays.map((es, idx) => `
+          <div class="card" style="background:#f8fafc">
+            <div class="row" style="margin-bottom:6px">
+              <b>سؤال ${idx + 1}: ${esc(es.q)}</b>
+              <span class="tag">الدرجة القصوى: ${es.maxPts}</span>
+            </div>
+            <div class="essay-box"><b>إجابة الطالب:</b><br>${esc(es.studentAnswer || '(لم يكتب الطالب إجابة)')}</div>
+            ${es.modelAnswer ? `<div class="muted" style="margin-bottom:8px"><b>نموذج الإجابة:</b> ${esc(es.modelAnswer)}</div>` : ''}
+
+            <div class="row" style="margin-top:8px">
+              <div class="row" style="gap:6px">
+                <button type="button" class="btn-outline btn-sm" onclick="$('#eg_${idx}').value=0">0</button>
+                <button type="button" class="btn-outline btn-sm" onclick="$('#eg_${idx}').value=${es.maxPts / 2}">نصف (${es.maxPts / 2})</button>
+                <button type="button" class="btn-outline btn-sm" onclick="$('#eg_${idx}').value=${es.maxPts}">كاملة (${es.maxPts})</button>
+              </div>
+              <div class="row">
+                <span class="muted">الدرجة:</span>
+                <input type="number" id="eg_${idx}" min="0" max="${es.maxPts}" step="0.5" value="${es.earnedPts || 0}" style="width:90px;margin:0">
+              </div>
+            </div>
+            <input id="en_${idx}" placeholder="ملاحظة للطالب وولي الأمر (اختياري)" value="${esc(es.note || '')}" style="margin-top:8px">
+          </div>`).join('')}
+
+        <button class="btn btn-success" id="saveGradeBtn">${ICONS.check} اعتماد الدرجة النهائية وإرسالها</button>
+      `);
+
+      $('#saveGradeBtn').onclick = async () => {
+        let essayTotal = 0;
+        const updatedWrong = [...(r.wrong || [])];
+
+        const updatedEssays = essays.map((es, idx) => {
+          let pts = parseFloat($('#eg_' + idx).value) || 0;
+          if (pts > es.maxPts) pts = es.maxPts;
+          if (pts < 0) pts = 0;
+          const note = $('#en_' + idx).value.trim();
+          essayTotal += pts;
+
+          if (pts < es.maxPts || note) {
+            updatedWrong.push({
+              q: `${es.q} (${pts} من ${es.maxPts} درجة)`,
+              mine: es.studentAnswer || 'لم يُجب',
+              a: note || es.modelAnswer || 'تم التقييم بواسطة المعلم'
+            });
+          }
+          return { ...es, earnedPts: pts, note };
+        });
+
+        const finalScore = (r.autoScore || 0) + essayTotal;
+        await U(`/results/${r.id}`, {
+          score: finalScore,
+          status: 'graded',
+          essays: updatedEssays,
+          wrong: updatedWrong
+        });
+
+        m.remove();
+        await load();
+        toast('تم اعتماد الدرجة النهائية للطالب');
+        grading();
+      };
+    }
+
+    function reports() {
+      const cid = activeClass.reports;
+      const filtered = cid === 'all' ? S.s : S.s.filter(s => s.classId === cid);
+
+      shell('التقارير ونتائج الطلاب', `
+        <div class="row" style="margin-bottom:10px">
+          <div style="flex:1">${classTabs('reports', 'reports')}</div>
+          <button class="btn-outline btn-sm" onclick="exportCSV()">${ICONS.download} تصدير كشف درجات (Excel)</button>
+        </div>
+
+        ${filtered.length ? `
+          <div class="card" style="padding:0;overflow:hidden">
+            <div class="tbl-wrap" style="border:0">
+              <table class="tbl">
+                <thead>
+                  <tr>
+                    <th>الطالب</th>
+                    <th>الصف</th>
+                    <th>الاختبارات</th>
+                    <th>المتوسط</th>
+                    <th>التقدير</th>
+                    <th>التفاصيل</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filtered.map(s => {
+                    const r = S.r.filter(x => x.sid === s.id);
+                    const t = S.e.filter(e => e.classId === s.classId).length;
+                    const a = avg(r);
+                    return `
+                      <tr>
+                        <td><b>${esc(s.name)}</b></td>
+                        <td><span class="tag tag-neutral">${esc(cn(s.classId))}</span></td>
+                        <td>${r.length} / ${t}</td>
+                        <td><b>${a}%</b></td>
+                        <td><span class="tag ${lvlClass(a)}">${lvl(a)}</span></td>
+                        <td><button class="btn-outline btn-sm" onclick="det('${s.id}')">السجل التفصيلي</button></td>
+                      </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>` : '<div class="card"><p class="muted">لا توجد بيانات طلاب لعرضها في هذا الصف.</p></div>'}`);
+    }
+
+    function exportCSV() {
+      const cid = activeClass.reports;
+      const filtered = cid === 'all' ? S.s : S.s.filter(s => s.classId === cid);
+      let csv = '\uFEFFاسم الطالب,الصف الدراسي,كود الطالب,عدد الاختبارات,المتوسط العام,التقدير\n';
+      filtered.forEach(s => {
+        const r = S.r.filter(x => x.sid === s.id);
+        const a = avg(r);
+        csv += `"${s.name}","${cn(s.classId)}","${s.code}",${r.length},${a}%,"${lvl(a)}"\n`;
+      });
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `كشف_الدرجات_${cid === 'all' ? 'الكل' : cn(cid)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function det(id) {
+      const s = S.s.find(x => x.id === id);
+      const res = S.r.filter(r => r.sid === id);
+      modal(`
+        <div class="card-header">
+          <div>
+            <div class="card-title">${esc(s.name)}</div>
+            <div class="muted">${esc(cn(s.classId))} · كود: ${s.code}</div>
+          </div>
+          <button class="icon-btn" onclick="this.closest('.modal').remove()">✕</button>
+        </div>
+        ${res.length ? `
+          <div class="tbl-wrap">
+            <table class="tbl">
+              <thead><tr><th>الاختبار</th><th>الدرجة</th><th>النسبة</th><th>إرسال لولي الأمر</th></tr></thead>
+              <tbody>
+                ${res.map(r => {
+                  const isPending = r.status === 'pending';
+                  const msg = `السلام عليكم ولي أمر الطالب ${s.name}، نتيجة اختبار (${r.title}) هي: ${r.score} من ${r.total} بنسبة ${pct(r)}%.`;
+                  return `
+                    <tr>
+                      <td><b>${esc(r.title)}</b></td>
+                      <td>${isPending ? '<span class="tag tag-warn">قيد التصحيح</span>' : `${r.score}/${r.total}`}</td>
+                      <td>${isPending ? '—' : pct(r) + '%'}</td>
+                      <td>
+                        ${!isPending
+                          ? `<a class="btn-outline btn-sm" target="_blank" href="${wa(s.parent, msg)}">إرسال واتساب</a>`
+                          : '—'}
+                      </td>
+                    </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>` : '<p class="muted">لم يؤدِ الطالب أي اختبارات بعد.</p>'}`);
+    }
+
+    function codes() {
+      const cid = activeClass.codes;
+      const filtered = cid === 'all' ? S.s : S.s.filter(s => s.classId === cid);
+
+      shell('أكواد دخول الطلاب', `
+        ${classTabs('codes', 'codes')}
+        <div class="grid-2">
+          ${filtered.map(s => `
+            <div class="card">
+              <div class="row">
+                <div>
+                  <div class="card-title">${esc(s.name)}</div>
+                  <div class="muted">${esc(cn(s.classId))}</div>
+                </div>
+                <span class="tag" style="font-size:15px;letter-spacing:1.5px">${s.code}</span>
+              </div>
+              <div class="grid-2" style="margin-top:12px">
+                <a class="btn btn-sm" target="_blank" href="${wa(s.phone || s.parent, `مرحبًا ${s.name}، كود الدخول الخاص بك لمنصة الاختبارات هو: ${s.code}`)}">إرسال واتساب</a>
+                <button class="btn-outline btn-sm" onclick="navigator.clipboard.writeText('${s.code}');toast('تم نسخ الكود')">نسخ الكود</button>
+              </div>
+            </div>`).join('')}
+        </div>
+        ${!filtered.length ? '<div class="card"><p class="muted">لا يوجد طلاب في هذا الصف.</p></div>' : ''}`);
+    }
+
+    function settings() {
+      shell('إعدادات الحساب', `
+        <div class="card" style="max-width:480px">
+          <div class="card-header"><span class="card-title">تغيير كلمة مرور المعلم</span></div>
+          <label class="field-label">كلمة المرور الجديدة</label>
+          <input id="p1" type="password" placeholder="4 أحرف على الأقل">
+          <button class="btn" onclick="savePw()">حفظ كلمة المرور</button>
+        </div>`);
+    }
+
+    async function savePw() {
+      const p = $('#p1').value;
+      if (p.length < 4) return toast('كلمة المرور قصيرة جدًا');
+      await P('/settings/pass', p);
+      toast('تم تحديث كلمة المرور بنجاح');
+    }
+  </script>
+</body>
+</html>

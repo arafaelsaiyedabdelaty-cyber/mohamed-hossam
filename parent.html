@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>عليم | بوابة ولي الأمر</title>
+  <link rel="stylesheet" href="common.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script src="common.js"></script>
+  <script>
+    (async () => {
+      if (!await guard('parent')) return;
+      localStorage.pp ? show(localStorage.pp) : login();
+    })();
+
+    function login() {
+      app.innerHTML = `
+        <div class="auth-screen">
+          <div class="auth-box">
+            <div class="auth-icon">${ICONS.users}</div>
+            <h2>بوابة ولي الأمر</h2>
+            <p class="muted" style="margin-bottom:16px">متابعة الأداء الأكاديمي ونتائج الاختبارات</p>
+            <label class="field-label">رقم الهاتف المسجل</label>
+            <input id="ph" type="tel" placeholder="01xxxxxxxxx" onkeydown="if(event.key==='Enter')show($('#ph').value)">
+            <button class="btn" onclick="show($('#ph').value)">عرض التقارير</button>
+            <a class="btn-outline" style="margin-top:8px" href="index.html">العودة إلى صفحة البوابات</a>
+          </div>
+        </div>`;
+    }
+
+    async function show(p) {
+      p = dg(p);
+      if (!p) return toast('أدخل رقم الهاتف');
+      const [s, r, e, c] = await Promise.all(['students', 'results', 'exams', 'classes'].map(k => G('/' + k).then(arr)));
+      const kids = s.filter(x => dg(x.parent) === p);
+      if (!kids.length) {
+        localStorage.removeItem('pp');
+        login();
+        return toast('رقم الهاتف غير مسجل في النظام');
+      }
+      localStorage.pp = p;
+
+      app.innerHTML = `
+        <header>
+          <div class="brand">${ICONS.users} <span>تقارير الأبناء</span></div>
+          <div class="header-actions">
+            <a class="icon-btn" href="index.html">${ICONS.grid} البوابات</a>
+            <button class="icon-btn" onclick="show('${p}')">${ICONS.refresh} تحديث</button>
+            <button class="icon-btn" onclick="localStorage.removeItem('pp');location.reload()">${ICONS.logout} خروج</button>
+          </div>
+        </header>
+        <div class="wrap">` + kids.map(k => {
+          const rr = r.filter(x => x.sid === k.id).sort((a, b) => b.ts - a.ts);
+          const classExams = e.filter(x => x.classId === k.classId && x.active !== false);
+          const t = classExams.length;
+          const a = avg(rr);
+          const className = (c.find(x => x.id === k.classId) || {}).name || '';
+
+          return `
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <div class="card-title" style="font-size:18px">${esc(k.name)}</div>
+                  <div class="muted">كود الطالب: ${esc(k.code)}</div>
+                </div>
+                <span class="tag">${esc(className)}</span>
+              </div>
+
+              <div class="grid-3" style="margin-bottom:14px">
+                <div class="kpi">
+                  <div class="kpi-label">المتوسط العام</div>
+                  <div class="kpi-val" style="color:var(--accent)">${a}%</div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-label">التقييم العام</div>
+                  <div style="margin-top:8px"><span class="tag ${lvlClass(a)}">${lvl(a)}</span></div>
+                </div>
+                <div class="kpi">
+                  <div class="kpi-label">الاختبارات المنجزة</div>
+                  <div class="kpi-val">${rr.length} <span class="muted">/ ${t}</span></div>
+                </div>
+              </div>
+
+              <div class="bar"><i style="width:${t ? (rr.length / t) * 100 : 0}%"></i></div>
+
+              <div style="margin-top:16px;font-weight:800;font-size:14px;margin-bottom:8px">سجل الاختبارات والدرجات</div>
+              ${rr.length ? `
+                <div class="tbl-wrap">
+                  <table class="tbl">
+                    <thead>
+                      <tr>
+                        <th>الاختبار</th>
+                        <th>التاريخ</th>
+                        <th>الدرجة</th>
+                        <th>التفاصيل</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${rr.map((x) => {
+                        const isPending = x.status === 'pending';
+                        const examResults = r.filter(item => item.examId === x.examId && item.status !== 'pending');
+                        const examAvg = examResults.length ? avg(examResults) : 0;
+                        return `
+                          <tr>
+                            <td><b>${esc(x.title)}</b></td>
+                            <td class="muted">${new Date(x.ts).toLocaleDateString('ar-EG')}</td>
+                            <td>
+                              ${isPending
+                                ? `<span class="tag tag-warn">قيد التصحيح</span>`
+                                : `<b>${x.score} / ${x.total}</b> <span class="muted">(${pct(x)}%)</span>`}
+                            </td>
+                            <td>
+                              ${!isPending
+                                ? `<button class="btn-outline btn-sm" onclick='viewParentReport(${JSON.stringify(x).replace(/'/g, "&apos;")}, ${examAvg})'>عرض التقرير</button>`
+                                : `<span class="muted">—</span>`}
+                            </td>
+                          </tr>`;
+                      }).join('')}
+                    </tbody>
+                  </table>
+                </div>` : '<p class="muted" style="padding:12px 0">لم يؤدِ الطالب أي اختبارات حتى الآن.</p>'}
+            </div>`;
+        }).join('') + '</div>';
+    }
+
+    function viewParentReport(res, classAvg) {
+      const p = pct(res);
+      modal(`
+        <div class="card-header">
+          <span class="card-title">${esc(res.title)}</span>
+          <button class="icon-btn" onclick="this.closest('.modal').remove()">✕</button>
+        </div>
+        <div class="grid-2" style="margin-bottom:14px">
+          <div class="kpi">
+            <div class="kpi-label">درجة الطالب</div>
+            <div class="kpi-val">${res.score}/${res.total} (${p}%)</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">متوسط الصف في الاختبار</div>
+            <div class="kpi-val">${classAvg}%</div>
+          </div>
+        </div>
+        ${(res.wrong || []).length ? `
+          <div style="font-weight:800;margin-bottom:8px">ملاحظات التصحيح والأخطاء:</div>
+          ${res.wrong.map(w => `
+            <div class="essay-box">
+              <b>السؤال:</b> ${esc(w.q)}<br>
+              <span class="no">إجابة الطالب: ${esc(w.mine || 'لم يُجب')}</span><br>
+              ${w.a ? `<span class="ok">الإجابة الصحيحة / التقييم: ${esc(w.a)}</span>` : ''}
+            </div>`).join('')}
+        ` : '<div class="tag tag-ok" style="padding:8px 14px">أداء ممتاز — جميع الإجابات صحيحة</div>'}
+      `);
+    }
+  </script>
+</body>
+</html>

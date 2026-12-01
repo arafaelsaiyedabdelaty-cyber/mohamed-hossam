@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>عليم | بوابة الطالب</title>
+  <link rel="stylesheet" href="common.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script src="common.js"></script>
+  <script>
+    let me, ex = [], rs = [], iv, fin, examActive = false, violations = 0;
+
+    (async () => {
+      if (!await guard('student')) return;
+      localStorage.sc ? enter(localStorage.sc) : login();
+    })();
+
+    function login() {
+      app.innerHTML = `
+        <div class="auth-screen">
+          <div class="auth-box">
+            <div class="auth-icon">${ICONS.fileText}</div>
+            <h2>بوابة الطالب</h2>
+            <p class="muted" style="margin-bottom:16px">أدخل كود الدخول الخاص بك للوصول للاختبارات</p>
+            <label class="field-label">كود الطالب</label>
+            <input id="cd" type="tel" placeholder="000000" style="text-align:center;letter-spacing:4px;font-weight:800;font-size:18px" onkeydown="if(event.key==='Enter')enter($('#cd').value.trim())">
+            <button class="btn" onclick="enter($('#cd').value.trim())">دخول</button>
+            <a class="btn-outline" style="margin-top:8px" href="index.html">العودة إلى صفحة البوابات</a>
+          </div>
+        </div>`;
+    }
+
+    async function enter(c) {
+      const st = arr(await G('/students')).find(s => s.code === dg(c));
+      if (!st) {
+        localStorage.removeItem('sc');
+        login();
+        return toast('كود الطالب غير صحيح');
+      }
+      me = st;
+      localStorage.sc = st.code;
+      await ref();
+      tab('new');
+    }
+
+    async function ref() {
+      const allEx = arr(await G('/exams'));
+      ex = allEx.filter(e => e.classId === me.classId && e.active !== false);
+      rs = arr(await G('/results')).filter(r => r.sid === me.id);
+    }
+
+    function shell() {
+      app.innerHTML = `
+        <header>
+          <div class="brand">${ICONS.fileText} <span>${esc(me.name)}</span></div>
+          <div class="header-actions">
+            <a class="icon-btn" href="index.html">${ICONS.grid} البوابات</a>
+            <button class="icon-btn" onclick="refreshAll()">${ICONS.refresh} تحديث</button>
+            <button class="icon-btn" onclick="localStorage.removeItem('sc');location.reload()">${ICONS.logout} خروج</button>
+          </div>
+        </header>
+        <div class="wrap">
+          <div class="tabs">
+            ${[['new', 'الاختبارات المتاحة'], ['done', 'النتائج والتصحيح'], ['prog', 'مؤشر الأداء']]
+              .map(([k, l]) => `<button id="t_${k}" onclick="tab('${k}')">${l}</button>`).join('')}
+          </div>
+          <div id="v"></div>
+        </div>`;
+    }
+
+    async function refreshAll() {
+      await ref();
+      const activeTab = document.querySelector('.tabs button.on');
+      tab(activeTab ? activeTab.id.replace('t_', '') : 'new');
+      toast('تم تحديث البيانات');
+    }
+
+    function tab(k) {
+      if (!$('#v')) shell();
+      document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.id === 't_' + k));
+      $('#v').innerHTML = T[k]();
+    }
+
+    const T = {
+      new: () => {
+        const available = ex.filter(e => !rs.some(r => r.examId === e.id));
+        if (!available.length) {
+          return `<div class="card" style="text-align:center;padding:36px 20px"><p class="muted">لا توجد اختبارات متاحة في الوقت الحالي.</p></div>`;
+        }
+        return available.map(e => `
+          <div class="card">
+            <div class="row">
+              <div>
+                <div class="card-title">${esc(e.title)}</div>
+                <div class="muted" style="margin-top:4px">
+                  المدة: <b>${e.minutes} دقيقة</b> · عدد الأسئلة: <b>${(e.qs || []).length} سؤال</b>
+                  ${e.shuffle ? ' · <span class="tag tag-neutral">ترتيب عشوائي</span>' : ''}
+                </div>
+              </div>
+              <button class="btn btn-sm" onclick="start('${e.id}')">بدء الاختبار</button>
+            </div>
+          </div>`).join('');
+      },
+
+      done: () => {
+        if (!rs.length) {
+          return `<div class="card" style="text-align:center;padding:36px 20px"><p class="muted">لم تقم بتسليم أي اختبار بعد.</p></div>`;
+        }
+        return [...rs].sort((a, b) => b.ts - a.ts).map(r => {
+          const isPending = r.status === 'pending';
+          return `
+            <div class="card">
+              <div class="row">
+                <div>
+                  <div class="card-title">${esc(r.title)}</div>
+                  <div class="muted">${new Date(r.ts).toLocaleDateString('ar-EG')}</div>
+                </div>
+                ${isPending
+                  ? `<span class="tag tag-warn">بانتظار تصحيح المعلم</span>`
+                  : `<span class="tag ${lvlClass(pct(r))}" style="font-size:14px">${r.score} / ${r.total} (${pct(r)}%)</span>`}
+              </div>
+              ${isPending
+                ? `<p class="muted" style="margin-top:10px">تم استلام إجاباتك بنجاح. ستظهر الدرجة النهائية فور اعتماد تصحيح الأسئلة المقالية.</p>`
+                : `<div class="bar" style="margin-top:12px"><i style="width:${pct(r)}%"></i></div>`
+              }
+              ${!isPending && (r.wrong || []).length ? `
+                <details style="margin-top:10px">
+                  <summary style="cursor:pointer;font-weight:700;font-size:14px;color:var(--accent)">مراجعة الملاحظات والإجابات (${r.wrong.length})</summary>
+                  ${r.wrong.map(w => `
+                    <div class="essay-box" style="margin-top:8px">
+                      <b>${esc(w.q)}</b><br>
+                      <span class="no">إجابتك: ${esc(w.mine || 'لم يُجب')}</span><br>
+                      ${w.a ? `<span class="ok">التصحيح / ملاحظة المعلم: ${esc(w.a)}</span>` : ''}
+                    </div>`).join('')}
+                </details>` : (!isPending ? '<div class="ok" style="margin-top:8px;font-size:13px;font-weight:700">تم اجتياز الاختبار دون أخطاء</div>' : '')}
+            </div>`;
+        }).join('');
+      },
+
+      prog: () => {
+        const a = avg(rs);
+        const gradedList = [...rs].filter(r => r.status !== 'pending').sort((a, b) => a.ts - b.ts);
+        return `
+          <div class="card">
+            <div class="grid-3">
+              <div class="kpi">
+                <div class="kpi-label">المتوسط العام</div>
+                <div class="kpi-val" style="color:var(--accent)">${a}%</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">المستوى</div>
+                <div style="margin-top:8px"><span class="tag ${lvlClass(a)}">${lvl(a)}</span></div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">نسبة الإنجاز</div>
+                <div class="kpi-val">${rs.length}/${ex.length}</div>
+              </div>
+            </div>
+            <div class="bar" style="margin-top:14px"><i style="width:${ex.length ? (rs.length / ex.length) * 100 : 0}%"></i></div>
+          </div>` + gradedList.map(r => `
+            <div class="card">
+              <div class="row"><b>${esc(r.title)}</b><b>${pct(r)}%</b></div>
+              <div class="bar"><i style="width:${pct(r)}%"></i></div>
+            </div>`).join('');
+      }
+    };
+
+    function handleVisibility() {
+      if (!examActive) return;
+      if (document.hidden) {
+        violations++;
+        if (violations >= 3) {
+          toast('تم تسليم الاختبار تلقائيًا لتجاوز حد الخروج من الصفحة');
+          fin(1);
+        } else {
+          toast(`تحذير (${violations}/3): يُمنع مغادرة صفحة الاختبار أثناء الحل`);
+        }
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    async function start(id) {
+      const e = ex.find(x => x.id === id);
+      if (!e) return;
+
+      const sessionPath = `/sessions/${me.id}_${id}`;
+      let t0 = await G(sessionPath);
+      if (!t0) {
+        t0 = Date.now();
+        await P(sessionPath, t0);
+      }
+      const end = t0 + e.minutes * 60000;
+
+      let preparedQs = (e.qs || []).map((q, origIdx) => {
+        if (q.type === 'mcq') {
+          const indexedOpts = q.opts.map((txt, idx) => ({ txt, isCorrect: idx === Number(q.a) }));
+          const finalOpts = e.shuffle ? shuffle(indexedOpts) : indexedOpts;
+          return { ...q, origIdx, finalOpts };
+        }
+        return { ...q, origIdx };
+      });
+      if (e.shuffle) preparedQs = shuffle(preparedQs);
+
+      examActive = true;
+      violations = 0;
+
+      app.innerHTML = `
+        <header>
+          <div class="brand">${ICONS.clock} <span>${esc(e.title)}</span></div>
+          <span class="timer-pill" id="tm">--:--</span>
+        </header>
+        <div class="wrap no-copy" oncontextmenu="return false">
+          <div class="card" style="background:var(--accent-soft);border-color:#bfdbfe;padding:12px 16px">
+            <div class="muted" style="color:var(--primary);font-weight:600">
+              تنبيه: يتم مراقبة الجلسة تلقائيًا. مغادرة الصفحة 3 مرات تؤدي إلى تسليم الاختبار مباشرة.
+            </div>
+          </div>
+
+          ${preparedQs.map((q, i) => `
+            <div class="card">
+              <div class="row" style="margin-bottom:8px">
+                <b style="font-size:16px">${i + 1}. ${esc(q.q)}</b>
+                <span class="tag tag-neutral">${q.pts || 1} درجة</span>
+              </div>
+              ${q.img ? `<img src="${esc(q.img)}" class="q-img" alt="صورة السؤال">` : ''}
+              ${q.type === 'mcq'
+                ? q.finalOpts.map((o, j) => `
+                    <label class="opt">
+                      <input type="radio" name="q${i}" value="${j}">
+                      <span>${esc(o.txt)}</span>
+                    </label>`).join('')
+                : q.type === 'tf'
+                  ? ['صح', 'خطأ'].map(o => `
+                      <label class="opt">
+                        <input type="radio" name="q${i}" value="${o}">
+                        <span>${o}</span>
+                      </label>`).join('')
+                  : q.type === 'fill'
+                    ? `<input id="f${i}" placeholder="اكتب الإجابة المختصرة هنا...">`
+                    : `<textarea id="f${i}" rows="4" placeholder="اكتب إجابتك المقالية بالتفصيل هنا..."></textarea>`
+              }
+            </div>`).join('')}
+
+          <button class="btn" onclick="if(confirm('هل أنت متأكد من تسليم الإجابات نهائيًا؟'))fin(0)">اعتماد وتسليم الاختبار</button>
+        </div>`;
+
+      fin = async auto => {
+        if (!examActive) return;
+        examActive = false;
+        clearInterval(iv);
+
+        let autoScore = 0;
+        let totalPts = 0;
+        let hasEssay = false;
+        let wrong = [];
+        let essays = [];
+
+        preparedQs.forEach((q, i) => {
+          const pts = Number(q.pts) || 1;
+          totalPts += pts;
+
+          if (q.type === 'essay') {
+            hasEssay = true;
+            const ansText = ($('#f' + i) || {}).value || '';
+            essays.push({
+              idx: q.origIdx,
+              q: q.q,
+              modelAnswer: q.a || '',
+              studentAnswer: ansText.trim(),
+              maxPts: pts,
+              earnedPts: 0,
+              note: ''
+            });
+          } else if (q.type === 'fill') {
+            const ansText = ($('#f' + i) || {}).value || '';
+            const isCorrect = normAr(ansText) !== '' && normAr(ansText) === normAr(q.a);
+            if (isCorrect) {
+              autoScore += pts;
+            } else {
+              wrong.push({ q: q.q, mine: ansText.trim(), a: q.a });
+            }
+          } else if (q.type === 'mcq') {
+            const sel = document.querySelector(`input[name=q${i}]:checked`);
+            const chosenOpt = sel ? q.finalOpts[+sel.value] : null;
+            const correctOpt = q.finalOpts.find(o => o.isCorrect);
+            if (chosenOpt && chosenOpt.isCorrect) {
+              autoScore += pts;
+            } else {
+              wrong.push({
+                q: q.q,
+                mine: chosenOpt ? chosenOpt.txt : '',
+                a: correctOpt ? correctOpt.txt : ''
+              });
+            }
+          } else {
+            const rawVal = (document.querySelector(`input[name=q${i}]:checked`) || {}).value ?? '';
+            if (String(rawVal) === String(q.a)) {
+              autoScore += pts;
+            } else {
+              wrong.push({ q: q.q, mine: rawVal, a: q.a });
+            }
+          }
+        });
+
+        const payload = {
+          sid: me.id,
+          examId: e.id,
+          title: e.title,
+          autoScore,
+          score: autoScore,
+          total: totalPts,
+          status: hasEssay ? 'pending' : 'graded',
+          wrong,
+          essays,
+          violations,
+          ts: Date.now()
+        };
+
+        await P(`/results/${me.id}_${e.id}`, payload);
+        await D(sessionPath);
+        await ref();
+        toast(auto ? 'انتهى الوقت وتم تسليم الاختبار تلقائيًا' : 'تم تسليم الاختبار بنجاح');
+        tab('done');
+      };
+
+      const tick = () => {
+        const l = end - Date.now();
+        if (l <= 0) return fin(1);
+        const m = Math.floor(l / 60000);
+        const s = Math.floor((l % 60000) / 1000);
+        const tmEl = $('#tm');
+        if (tmEl) {
+          tmEl.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+          tmEl.classList.toggle('danger', l < 60000);
+        }
+      };
+      tick();
+      iv = setInterval(tick, 1000);
+    }
+  </script>
+</body>
+</html>

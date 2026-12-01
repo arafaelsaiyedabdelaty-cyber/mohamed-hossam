@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>عليم | بوابة المنصة</title>
+  <link rel="stylesheet" href="common.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script src="common.js"></script>
+  <script>
+    const appEl = document.getElementById('app');
+
+    async function renderPortal() {
+      let lock = {};
+      try {
+        lock = (await G('/lock')) || {};
+      } catch (e) {}
+
+      if (lock.all) {
+        appEl.innerHTML = `
+          <div class="lock-screen">
+            <div class="auth-box" style="text-align:center">
+              <div class="auth-icon" style="margin:0 auto 14px auto;background:var(--danger)">${ICONS.lock}</div>
+              <h2>المنصة متوقفة مؤقتًا</h2>
+              <p class="muted" style="margin:8px 0 18px 0">${esc(lock.msg || 'برجاء التواصل مع الإدارة لتفعيل الخدمة')}</p>
+              <a class="btn btn-dark" href="tel:${esc(lock.phone || PHONE)}">اتصال بالدعم: ${esc(lock.phone || PHONE)}</a>
+            </div>
+          </div>`;
+        return;
+      }
+
+      const portals = [
+        {
+          key: 'teacher',
+          href: 'teacher.html',
+          icon: ICONS.layers,
+          title: 'بوابة المعلم',
+          desc: 'إدارة الصفوف، الطلاب، إنشاء الاختبارات، وتصحيح الأسئلة المقالية',
+          action: 'الدخول إلى لوحة المعلم'
+        },
+        {
+          key: 'student',
+          href: 'student.html',
+          icon: ICONS.fileText,
+          title: 'بوابة الطالب',
+          desc: 'تأدية الاختبارات الزمنية، مراجعة النتائج، ومتابعة مؤشر الأداء',
+          action: 'الدخول بكود الطالب'
+        },
+        {
+          key: 'parent',
+          href: 'parent.html',
+          icon: ICONS.users,
+          title: 'بوابة ولي الأمر',
+          desc: 'متابعة درجات الأبناء، نسبة الإنجاز، ومقارنة الأداء بالصف',
+          action: 'متابعة تقارير الأبناء'
+        }
+      ];
+
+      appEl.innerHTML = `
+        <header>
+          <div class="brand">${ICONS.grid} <span>منصة عليم التعليمية</span></div>
+          <div class="header-actions">
+            <button class="icon-btn" onclick="renderPortal()">${ICONS.refresh} تحديث الحالة</button>
+          </div>
+        </header>
+
+        <div class="wrap">
+          <div class="card" style="margin-bottom:20px">
+            <div class="card-title" style="font-size:19px">اختر البوابة المناسبة للدخول</div>
+            <p class="muted" style="margin-top:4px">ربط مباشر بين بوابات المعلم والطالب وولي الأمر على قاعدة البيانات الموحدة.</p>
+          </div>
+
+          <div class="grid-3">
+            ${portals.map(p => {
+              const isLocked = Boolean(lock[p.key]);
+              return `
+                <div class="card" style="margin:0;display:flex;flex-direction:column;justify-content:space-between;gap:14px">
+                  <div>
+                    <div class="row" style="margin-bottom:12px">
+                      <div class="tile-icon">${p.icon}</div>
+                      <span class="tag ${isLocked ? 'tag-danger' : 'tag-ok'}">${isLocked ? 'موقوف مؤقتًا' : 'متاح'}</span>
+                    </div>
+                    <div class="card-title" style="font-size:17px">${p.title}</div>
+                    <p class="muted" style="margin-top:6px">${p.desc}</p>
+                  </div>
+                  ${isLocked
+                    ? `<button class="btn-outline" disabled style="opacity:0.6;cursor:not-allowed">البوابة متوقفة حاليًا</button>`
+                    : `<a class="btn" href="${p.href}">${p.action} ${ICONS.externalLink}</a>`
+                  }
+                </div>`;
+            }).join('')}
+          </div>
+        </div>`;
+    }
+
+    renderPortal();
+  </script>
+</body>
+</html>
